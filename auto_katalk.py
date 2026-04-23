@@ -200,47 +200,35 @@ class KakaoTalkEngine:
         return None
 
     @staticmethod
-    def send_message_via_search(room_name, message):
-        """대화방을 찾아 메시지를 전송합니다. (메인 발송 함수)"""
-        # 1. 이미 열린 채팅방 확인
+    def open_and_get_chat(room_name):
+        """대화방을 열고 (chat_hwnd, edit_hwnd) 반환. 실패 시 (None, 에러메시지)."""
         chat_hwnd = KakaoTalkEngine.find_chat_window(room_name)
 
         if not chat_hwnd:
-            # 2. 채팅방 열기
             success, msg = KakaoTalkEngine.open_chat_room(room_name)
             if not success:
-                return False, msg
+                return None, msg
 
-            # 3. 재시도: 이름으로 찾기 (최대 3회)
             for _ in range(3):
                 time.sleep(0.5)
                 chat_hwnd = KakaoTalkEngine.find_chat_window(room_name)
                 if chat_hwnd:
                     break
 
-            # 4. 그래도 못 찾으면: 현재 활성 창이 채팅방인지 확인
             if not chat_hwnd:
                 chat_hwnd = KakaoTalkEngine.find_foreground_chat()
 
             if not chat_hwnd:
-                return False, f"[{room_name}] 채팅방 창을 찾을 수 없습니다."
+                return None, f"[{room_name}] 채팅방 창을 찾을 수 없습니다."
 
-        # 5. 채팅방 활성화
         KakaoTalkEngine.activate_window(chat_hwnd)
         time.sleep(0.3)
 
-        # 6. 입력창 찾기
         edit_hwnd = KakaoTalkEngine.find_edit_in_chat(chat_hwnd)
         if not edit_hwnd:
-            return False, f"[{room_name}] 메시지 입력창을 찾을 수 없습니다."
+            return None, f"[{room_name}] 메시지 입력창을 찾을 수 없습니다."
 
-        # 7. 메시지 전송
-        KakaoTalkEngine.send_text_to_edit(edit_hwnd, message)
-
-        # 8. 대화창 닫기 + 검색 이름 지우기
-        KakaoTalkEngine.close_and_clear_search(chat_hwnd)
-
-        return True, f"[{room_name}] 발송 완료"
+        return chat_hwnd, edit_hwnd
 
     @staticmethod
     def close_and_clear_search(chat_hwnd):
@@ -542,20 +530,33 @@ class AutoKatalkApp:
         tk.Button(r_btm, text="파일 불러오기", command=self._load_rooms_from_file, bg=self.ACCENT,
                   fg="#fff", font=("맑은 고딕", 9), relief=tk.FLAT, cursor="hand2", padx=6).pack(side=tk.RIGHT)
 
-        # 메시지 + 이미지
+        # 메시지 탭 (5개)
         m_card = tk.Frame(col1, bg=self.FRAME_BG)
         m_card.pack(fill=tk.BOTH, expand=True, pady=(4, 0))
 
-        tk.Label(m_card, text="발송 메시지", bg=self.FRAME_BG, fg=self.WARNING,
-                 font=("맑은 고딕", 11, "bold")).pack(anchor=tk.W, padx=8, pady=(8, 4))
-        self.msg_text = scrolledtext.ScrolledText(m_card, height=4, font=("맑은 고딕", 10),
-                                                   bg=self.ENTRY_BG, fg=self.TEXT_COLOR,
-                                                   insertbackground=self.TEXT_COLOR, relief=tk.FLAT, wrap=tk.WORD)
-        self.msg_text.pack(fill=tk.BOTH, expand=True, padx=8, pady=(0, 4))
+        msg_nb_style = ttk.Style()
+        msg_nb_style.configure("Msg.TNotebook", background=self.FRAME_BG)
+        msg_nb_style.configure("Msg.TNotebook.Tab", background=self.ACCENT, foreground=self.TEXT_COLOR,
+                               font=("맑은 고딕", 9, "bold"), padding=(8, 3))
+        msg_nb_style.map("Msg.TNotebook.Tab", background=[("selected", self.HIGHLIGHT)],
+                         foreground=[("selected", "#fff")])
+
+        msg_notebook = ttk.Notebook(m_card, style="Msg.TNotebook")
+        msg_notebook.pack(fill=tk.BOTH, expand=True, padx=4, pady=(4, 0))
+
+        self.msg_texts = []
+        for i in range(5):
+            tab = tk.Frame(msg_notebook, bg=self.FRAME_BG)
+            msg_notebook.add(tab, text=f" 메시지{i+1} ")
+            txt = scrolledtext.ScrolledText(tab, height=4, font=("맑은 고딕", 10),
+                                            bg=self.ENTRY_BG, fg=self.TEXT_COLOR,
+                                            insertbackground=self.TEXT_COLOR, relief=tk.FLAT, wrap=tk.WORD)
+            txt.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
+            self.msg_texts.append(txt)
 
         # 이미지
         img_row = tk.Frame(m_card, bg=self.FRAME_BG)
-        img_row.pack(fill=tk.X, padx=8, pady=(0, 4))
+        img_row.pack(fill=tk.X, padx=8, pady=(4, 4))
         tk.Label(img_row, text="첨부:", bg=self.FRAME_BG, fg="#aaa", font=("맑은 고딕", 9)).pack(side=tk.LEFT)
         self.img_count_label = tk.Label(img_row, text="이미지 0개", bg=self.FRAME_BG, fg="#aaa",
                                          font=("맑은 고딕", 9))
@@ -840,8 +841,8 @@ class AutoKatalkApp:
             messagebox.showwarning("입력 필요", "대화방을 1개 이상 등록해주세요.")
             return False
 
-        message = self.msg_text.get("1.0", tk.END).strip()
-        if not message and not self.image_paths:
+        has_msg = any(t.get("1.0", tk.END).strip() for t in self.msg_texts)
+        if not has_msg and not self.image_paths:
             messagebox.showwarning("입력 필요", "발송할 메시지 또는 이미지를 1개 이상 등록해주세요.")
             return False
 
@@ -933,7 +934,12 @@ class AutoKatalkApp:
 
     def _send_worker(self):
         rooms = list(self.room_listbox.get(0, tk.END))
-        message = self.msg_text.get("1.0", tk.END).strip()
+        # 5개 탭에서 비어있지 않은 메시지 수집
+        messages = []
+        for txt_widget in self.msg_texts:
+            m = txt_widget.get("1.0", tk.END).strip()
+            if m:
+                messages.append(m)
         image_paths = list(self.image_paths)
         interval = float(self.interval_var.get())
         repeat = int(self.repeat_var.get())
@@ -949,7 +955,7 @@ class AutoKatalkApp:
 
                 current_round += 1
                 round_label = f"[{current_round}회차]" if not infinite else f"[{current_round}회차/무한]"
-                self.root.after(0, self._log, f"─── {round_label} 발송 시작 ───")
+                self.root.after(0, self._log, f"─── {round_label} 발송 시작 (메시지 {len(messages)}개) ───")
 
                 for i, room in enumerate(rooms):
                     if self.stop_event.is_set():
@@ -960,14 +966,39 @@ class AutoKatalkApp:
                         f"발송 중... {round_label} ({i + 1}/{len(rooms)})"
                     )
 
-                    if has_images:
-                        # 이미지 + 메시지 함께 발송
-                        success, msg = KakaoTalkEngine.send_message_and_image(
-                            room, message, image_paths
-                        )
+                    # 대화방 열기
+                    result = KakaoTalkEngine.open_and_get_chat(room)
+                    if isinstance(result[1], str) and result[0] is None:
+                        success, msg = False, result[1]
                     else:
-                        # 텍스트만 발송
-                        success, msg = KakaoTalkEngine.send_message_via_search(room, message)
+                        chat_hwnd, edit_hwnd = result
+                        success = True
+                        sent_parts = []
+
+                        # 이미지 전송
+                        if has_images:
+                            KakaoTalkEngine.activate_window(chat_hwnd)
+                            time.sleep(0.2)
+                            for img_path in image_paths:
+                                ok, _ = KakaoTalkEngine.copy_image_to_clipboard(img_path)
+                                if ok:
+                                    pyautogui.hotkey("ctrl", "v")
+                                    time.sleep(1.0)
+                                    pyautogui.press("enter")
+                                    time.sleep(0.5)
+                                    sent_parts.append(f"IMG:{os.path.basename(img_path)}")
+
+                        # 메시지 1~5 순차 전송
+                        for mi, m in enumerate(messages):
+                            if self.stop_event.is_set():
+                                break
+                            KakaoTalkEngine.send_text_to_edit(edit_hwnd, m)
+                            time.sleep(0.2)
+                            sent_parts.append(f"MSG{mi+1}")
+
+                        # 전부 보낸 후 대화창 닫기
+                        KakaoTalkEngine.close_and_clear_search(chat_hwnd)
+                        msg = f"[{room}] {', '.join(sent_parts)}"
 
                     timestamp = datetime.datetime.now().strftime("%H:%M:%S")
                     if success:
@@ -976,6 +1007,16 @@ class AutoKatalkApp:
                     else:
                         self.fail_count += 1
                         self.root.after(0, self._log, f"[{timestamp}] FAIL {msg}")
+                        # 실패 시 카카오톡 메인 창으로 복귀 + 검색 닫기
+                        kakao = KakaoTalkEngine.find_kakao_main()
+                        if kakao:
+                            KakaoTalkEngine.activate_window(kakao)
+                            time.sleep(0.2)
+                            if KakaoTalkEngine.search_close_pos:
+                                rect = win32gui.GetWindowRect(kakao)
+                                sc = KakaoTalkEngine.search_close_pos
+                                pyautogui.click(rect[0] + sc[0], rect[1] + sc[1])
+                                time.sleep(0.3)
 
                     self.root.after(0, self._update_stats)
 
@@ -1057,7 +1098,7 @@ class AutoKatalkApp:
     def _save_config(self):
         config = {
             "rooms": list(self.room_listbox.get(0, tk.END)),
-            "message": self.msg_text.get("1.0", tk.END).strip(),
+            "messages": [t.get("1.0", tk.END).strip() for t in self.msg_texts],
             "image_paths": self.image_paths,
             "interval": self.interval_var.get(),
             "repeat": self.repeat_var.get(),
@@ -1084,9 +1125,16 @@ class AutoKatalkApp:
                 self.room_listbox.insert(tk.END, room)
             self._update_room_count()
 
-            msg = config.get("message", "")
-            if msg:
-                self.msg_text.insert("1.0", msg)
+            # 메시지 복원 (5개 탭)
+            saved_msgs = config.get("messages", [])
+            # 하위 호환: 이전 단일 메시지 지원
+            if not saved_msgs:
+                old_msg = config.get("message", "")
+                if old_msg:
+                    saved_msgs = [old_msg]
+            for i, m in enumerate(saved_msgs):
+                if i < len(self.msg_texts) and m:
+                    self.msg_texts[i].insert("1.0", m)
 
             # 이미지 경로 복원
             for img_path in config.get("image_paths", []):
