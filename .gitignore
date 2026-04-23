@@ -1,0 +1,11 @@
+venv/
+dist/
+build/
+__pycache__/
+*.pyc
+*.spec
+config.json
+send_log.txt
+click_position.png
+katalk_screenshot.png
+profile_screenshot.png
